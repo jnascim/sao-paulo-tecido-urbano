@@ -1,0 +1,58 @@
+{
+ "Other paved or bare ground": {
+  "cells": 17085246,
+  "pct": 17.97,
+  "km2": 273.4
+ },
+ "Parks, woods and gardens": {
+  "cells": 40509618,
+  "pct": 42.61,
+  "km2": 648.2
+ },
+ "Sidewalks and pedestrian streets (sidewalk strips modelled)": {
+  "cells": 3667010,
+  "pct": 3.86,
+  "km2": 58.7
+ },
+ "Car lanes and street parking": {
+  "cells": 7828240,
+  "pct": 8.23,
+  "km2": 125.3
+ },
+ "Car parks": {
+  "cells": 358068,
+  "pct": 0.38,
+  "km2": 5.7
+ },
+ "Footways and pedestrian streets (mapped)": {
+  "cells": 228768,
+  "pct": 0.24,
+  "km2": 3.7
+ },
+ "Bike lanes": {
+  "cells": 135308,
+  "pct": 0.14,
+  "km2": 2.2
+ },
+ "Bus and tram lanes": {
+  "cells": 209655,
+  "pct": 0.22,
+  "km2": 3.4
+ },
+ "Railway": {
+  "cells": 235839,
+  "pct": 0.25,
+  "km2": 3.8
+ },
+ "Water": {
+  "cells": 4218091,
+  "pct": 4.44,
+  "km2": 67.5
+ },
+ "Buildings": {
+  "cells": 20597618,
+  "pct": 21.66,
+  "km2": 329.6
+ },
+ "_total_km2": 1521.2
+}

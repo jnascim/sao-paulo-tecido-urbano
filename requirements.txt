@@ -1,0 +1,7 @@
+numpy
+geopandas
+shapely>=2
+pyproj
+pyarrow
+rasterio
+pillow

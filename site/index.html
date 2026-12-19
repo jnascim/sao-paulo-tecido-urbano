@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Do que é feita São Paulo</title>
+<meta name="claude:search" content="Visualização animada de dados da cidade de São Paulo, em português. Começa num recorte do centro em que a malha de ruas aparece como silhueta, afasta para o município inteiro e então cada categoria de cobertura do solo (verde, água, edifícios, ferrovias, solo pavimentado, ruas, calçadas) escorre para uma barra empilhada. Fundo claro, cores de alto contraste; clique para pausar ou repetir.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html,body{margin:0;height:100%;background:#e9e6df;color:#111;font-family:"Space Grotesk","Inter",system-ui,sans-serif}
+  body{display:flex;align-items:center;justify-content:center;overflow:hidden}
+  #stage{position:relative;height:100vh;width:calc(100vh * 9 / 16);max-width:100vw;max-height:calc(100vw * 16 / 9)}
+  body.wide #stage{width:min(100vw,calc(100vh * 16 / 9));height:auto;max-height:none;max-width:none;aspect-ratio:16/9}
+  canvas{width:100%;height:100%;display:block;background:#faf8f4}
+  #ctl{position:absolute;right:10px;bottom:10px;display:flex;gap:8px}
+  button{background:#fff;color:#222;border:1px solid #bbb;border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+  button:hover{background:#eee}
+  body.rec #ctl{display:none}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c"></canvas>
+  <div id="ctl"><button id="pp">Pausar</button><button id="rp">Repetir</button></div>
+</div>
+<script>
+"use strict";
+const WIDE=/[?&]layout=wide/.test(location.search);
+if(WIDE)document.body.classList.add("wide");
+const W=WIDE?1920:1080, H=WIDE?1080:1920;
+const MAP=WIDE?{y:170,h:870}:{y:230,h:940};
+const BAR=WIDE?{x:860,y:200,w:960,h:64}:{x:90,y:1235,w:900,h:56};
+const LEG=WIDE?{y:352,row:50}:{y:1352,row:44};
+const TITLE=WIDE?{x:110,y:92,sy:134,al:"left",fs:58}:{x:W/2,y:118,sy:164,al:"center",fs:60};
+const FOOT=WIDE?{x:BAR.x,ys:[950,980,1010],al:"left",fs:19}:{x:W/2,ys:[1836,1864,1892],al:"center",fs:20};
+const CROPKM=WIDE?"9,6":"6,4";
+const FONT="'Space Grotesk','Inter',system-ui,sans-serif";
+const COLORS=["#2f9e44","#1c7ed6","#343a40","#6d4c41","#b9ad98","#e03131","#a61e4d","#f59f00","#7048e8","#f4a6c3"];
+const NAMES=["Parques, matas e jardins","Água","Edifícios","Ferrovias","Outro solo pavimentado ou exposto","Faixas de rolamento e vagas na rua","Estacionamentos","Faixas e corredores de ônibus","Ciclovias e ciclofaixas","Calçadas e ruas de pedestres"];
+const T_INTRO=3.6, T_X=1.3;
+const DS=1.9;
+const pt=x=>String(x).replace(".",",");
+const fmt=v=>v.toFixed(1);
+const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
+const ease=p=>p<.5?2*p*p:1-Math.pow(-2*p+2,2)/2;
+const cv=document.getElementById("c"),ctx=cv.getContext("2d");
+cv.width=W;cv.height=H;
+let D=null,P=null,sched=[],TOTAL=10,MAPW=0,MAPX=0,IMG={layers:[],crop:null};
+
+function b64(s,Ctor){const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return new Ctor(u.buffer)}
+function img(src){return new Promise((ok,err)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>err(src);i.src=src})}
+
+async function load(){
+  D=await (await fetch("points.json")).json();
+  IMG.layers=await Promise.all([...Array(10).keys()].map(k=>img(`layer_${k}.png`)));
+  IMG.crop=await img(WIDE?"crop_wide.jpg":"crop_tall.jpg");
+  const n=D.n, xy=b64(D.xy,Uint16Array), c=b64(D.c,Uint8Array);
+  MAPW=Math.round(MAP.h*D.aspect); MAPX=WIDE?110:Math.round((W-MAPW)/2);
+  const G=D.groups;
+  D.streets=G.slice(5).reduce((a,g)=>a+g.pct,0);
+  const hx=new Float32Array(n),hy=new Float32Array(n),tx=new Float32Array(n),ty=new Float32Array(n),dl=new Float32Array(n);
+  let cum=0; const segStart=[],segW=[];
+  G.forEach(g=>{segStart.push(cum);segW.push(g.pct);cum+=g.pct});
+  const total=cum;
+  let seed=12345;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296};
+  for(let i=0;i<n;i++){
+    hx[i]=MAPX+xy[2*i]/65535*MAPW; hy[i]=MAP.y+xy[2*i+1]/65535*MAP.h;
+    const g=c[i]; const s0=segStart[g]/total, s1=(segStart[g]+segW[g])/total;
+    tx[i]=BAR.x+(s0+(s1-s0)*rnd())*BAR.w; ty[i]=BAR.y+rnd()*BAR.h; dl[i]=rnd();
+  }
+  const byG=G.map(()=>[]); for(let i=0;i<n;i++)byG[c[i]].push(i);
+  P={hx,hy,tx,ty,dl,byG,segStart,segW,total};
+  let t=T_INTRO+T_X+0.5;
+  sched=G.map((g)=>{const dur=g.n>0?2.7:0.9;const s={start:t,dur,fly:1.7};t+=dur;return s});
+  D.holdStart=t; D.endStart=t+3.2; TOTAL=D.endStart+1.2;
+  window.TOTAL=TOTAL;
+}
+
+function drawOutline(){
+  ctx.save();ctx.strokeStyle="rgba(30,30,35,0.85)";ctx.lineWidth=1.4;ctx.beginPath();
+  D.outline.forEach(([x,y],i)=>{const px=MAPX+x*MAPW,py=MAP.y+y*MAP.h;i?ctx.lineTo(px,py):ctx.moveTo(px,py)});
+  ctx.closePath();ctx.stroke();ctx.restore();
+}
+
+function renderAt(t){
+  const G=D.groups;
+  ctx.globalAlpha=1;ctx.fillStyle="#faf8f4";ctx.fillRect(0,0,W,H);
+  const x=clamp((t-T_INTRO)/T_X), main=ease(x);
+  // ---- abertura: recorte do centro em resolução nativa (silhueta das ruas)
+  if(x<1){
+    const sc=(1.05-0.05*clamp(t/T_INTRO))*(1-0.07*ease(x));
+    ctx.globalAlpha=1-ease(x);
+    ctx.drawImage(IMG.crop,W/2-W*sc/2,H/2-H*sc/2,W*sc,H*sc);
+    // legenda da abertura
+    const bw=Math.min(W-80,WIDE?1100:960),bh=WIDE?150:170,bx=(W-bw)/2,by=WIDE?H-bh-50:H-bh-90;
+    const ca=1-clamp(x*3);ctx.globalAlpha=(1-ease(x))*ca;ctx.fillStyle="rgba(250,248,244,0.92)";ctx.beginPath();ctx.roundRect(bx,by,bw,bh,18);ctx.fill();
+    ctx.fillStyle="#111";ctx.textAlign="center";ctx.font=`700 ${WIDE?50:54}px ${FONT}`;
+    ctx.fillText("Do que é feita São Paulo",W/2,by+(WIDE?66:74));
+    ctx.fillStyle="#4a4a52";ctx.font=`400 ${WIDE?28:30}px ${FONT}`;
+    ctx.fillText(`Centro da cidade, ${CROPKM} km de largura`,W/2,by+(WIDE?114:128));
+  }
+  ctx.globalAlpha=main;
+  // título
+  ctx.textAlign=TITLE.al;ctx.fillStyle="#111";ctx.font=`700 ${TITLE.fs}px ${FONT}`;
+  ctx.fillText("Do que é feita São Paulo",TITLE.x,TITLE.y);
+  ctx.fillStyle="#4a4a52";ctx.font=`400 ${WIDE?28:26}px ${FONT}`;
+  ctx.fillText("cada metro quadrado, pelo que cobre o solo",TITLE.x,TITLE.sy);
+  ctx.strokeStyle="#8d8d95";ctx.lineWidth=2;ctx.strokeRect(BAR.x,BAR.y,BAR.w,BAR.h);
+  // mapa preenchido: cada camada some conforme seus pontos saem
+  const landed=new Array(G.length).fill(0);
+  for(let gi=0;gi<G.length;gi++){
+    const s=sched[gi]; const spread=s.dur-s.fly;
+    const a=t<s.start?1:1-clamp((t-s.start)/spread);
+    if(a>0){ctx.globalAlpha=main*a;ctx.drawImage(IMG.layers[gi],MAPX,MAP.y,MAPW,MAP.h);}
+  }
+  ctx.globalAlpha=main;drawOutline();
+  // pontos em voo
+  for(let gi=0;gi<G.length;gi++){
+    const s=sched[gi]; if(t<s.start)continue;
+    if(t>=s.start+s.dur){landed[gi]=1;continue}
+    const ids=P.byG[gi],fly=s.fly,spread=s.dur-fly; let l=0;
+    ctx.globalAlpha=main;ctx.fillStyle=COLORS[gi];
+    for(let k=0;k<ids.length;k++){
+      const i=ids[k];const p=(t-s.start-P.dl[i]*spread)/fly;
+      if(p<=0)continue;
+      if(p<1){
+        const e=ease(p),u=1-e;
+        const cx=WIDE?Math.max(P.hx[i],MAPX+MAPW)+170:(P.hx[i]+P.tx[i])/2*0.6+(MAPX+MAPW/2)*0.4;
+        const cy=WIDE?(P.hy[i]+P.ty[i])/2:MAP.y+MAP.h+40;
+        ctx.fillRect(u*u*P.hx[i]+2*u*e*cx+e*e*P.tx[i], u*u*P.hy[i]+2*u*e*cy+e*e*P.ty[i],DS,DS);
+      } else l++;
+    }
+    landed[gi]=l/ids.length;
+  }
+  ctx.globalAlpha=main;
+  // barra
+  for(let gi=0;gi<G.length;gi++){
+    const f=landed[gi]; if(f<=0)continue;
+    ctx.fillStyle=COLORS[gi];
+    ctx.fillRect(BAR.x+P.segStart[gi]/P.total*BAR.w, BAR.y, P.segW[gi]/P.total*BAR.w*f, BAR.h);
+  }
+  // legenda
+  let y=LEG.y;
+  const row=(gi)=>{
+    const s=sched[gi];const a=clamp((t-s.start)/0.35);
+    if(a<=0)return;
+    ctx.globalAlpha=main*a;
+    ctx.fillStyle=COLORS[gi];ctx.fillRect(BAR.x,y-20,24,24);
+    if(gi===9){ctx.strokeStyle="#c9a0b3";ctx.lineWidth=1;ctx.strokeRect(BAR.x+.5,y-19.5,23,23);}
+    ctx.fillStyle="#111";ctx.textAlign="left";ctx.font=`400 ${WIDE?30:31}px ${FONT}`;
+    let label=NAMES[gi]; if(gi===7||gi===8)label+=" \u2020";
+    ctx.fillText(label,BAR.x+40,y);
+    ctx.textAlign="right";
+    const v=G[gi].n>0?G[gi].pct*landed[gi]:G[gi].pct;
+    ctx.fillText(pt(G[gi].pct<1&&G[gi].pct>0?(G[gi].pct*Math.max(landed[gi],0.0001)).toFixed(2):fmt(v))+"%",BAR.x+BAR.w,y);
+  };
+  for(let gi=0;gi<5;gi++){row(gi);y+=LEG.row}
+  const sa=clamp((t-sched[5].start)/0.4);
+  if(sa>0){ctx.globalAlpha=main*sa;ctx.fillStyle="#111";ctx.textAlign="left";ctx.font=`700 ${WIDE?30:31}px ${FONT}`;
+    ctx.fillText("As ruas, "+D.streets.toFixed(0)+"% de São Paulo",BAR.x,y+4);}
+  y+=LEG.row;
+  for(let gi=5;gi<G.length;gi++){row(gi);y+=LEG.row}
+  // notas de rodapé
+  const fa=clamp((t-D.holdStart)/0.8);
+  if(fa>0){ctx.globalAlpha=main*fa;ctx.fillStyle="#55555d";ctx.textAlign=FOOT.al;ctx.font=`400 ${FOOT.fs}px ${FONT}`;
+    ctx.fillText("Calçadas: polígonos medidos da GeoSampa \u00b7 ruas: espaço entre meios-fios mapeados",FOOT.x,FOOT.ys[0]);
+    ctx.fillText("\u2020 larguras assumidas a partir das linhas da GeoSampa (ônibus 3,2 m, bicicleta 1,6\u20132,5 m)",FOOT.x,FOOT.ys[1]);
+    ctx.fillText("Overture Maps + limite do IBGE + GeoSampa \u00b7 grade de 4 m \u00b7 v4",FOOT.x,FOOT.ys[2]);}
+  ctx.globalAlpha=1;
+}
+window.renderAt=renderAt;
+
+let t0=0,paused=false,pausedAt=0;
+const manual=/[?&]manual/.test(location.search);
+if(manual)document.body.classList.add("rec");
+function now(){return paused?pausedAt:Math.min((performance.now()-t0)/1000,TOTAL)}
+function loop(){ if(!manual){renderAt(now());requestAnimationFrame(loop)} }
+window.ready=load().then(()=>{
+  t0=performance.now();
+  if(!manual){
+    loop();
+    document.getElementById("pp").onclick=e=>{if(paused){t0=performance.now()-pausedAt*1000;paused=false;e.target.textContent="Pausar"}else{pausedAt=now();paused=true;e.target.textContent="Reproduzir"}};
+    document.getElementById("rp").onclick=()=>{t0=performance.now();paused=false;document.getElementById("pp").textContent="Pausar"};
+  } else renderAt(0);
+  return true;
+});
+</script>
+</body>
+</html>
